@@ -33,6 +33,12 @@ tell the user to close them first (the harness won't touch closed PRs).
 git history, don't assume). Turn open questions into `**Qn**` items with `Blocks:`. List
 anything a human is doing in `manual` in `harness.toml`.
 
+**New CI jobs, checks or tools**: if the new work adds a CI job, an author check or a tool the
+cloud environment lacks, update `docs/WORKFLOW.md` (with the task that adds each one) and the
+tasks' `Accept:` lines, then use the **harness-setup** skill to regenerate `harness.toml`, the
+setup scripts and `docs/harness/ROUTINE_SETUP.md`. Tell the user what to change in the cloud
+environment.
+
 ## Always finish with
 - `python3 scripts/harness/harness.py validate` passes.
 - A short read-back for the user: what's next, how many tasks, and what's still blocked.

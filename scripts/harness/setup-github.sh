@@ -14,6 +14,11 @@ REPO="${1:?usage: setup-github.sh owner/repo [required check names...]}"
 shift
 CHECKS=("$@")
 
+# python3 on Linux/macOS; on Windows Git Bash `python3` is often the Store stub, so try `python`.
+PY=python3
+"$PY" -c 'import sys; assert sys.version_info >= (3, 8)' 2>/dev/null || PY=python
+"$PY" -c 'import sys; assert sys.version_info >= (3, 8)' 2>/dev/null || { echo "needs Python 3" >&2; exit 1; }
+
 echo "== labels"
 for spec in "harness|5319e7|Managed by the plan harness" \
             "harness:approved|0e8a16|Harness reviewer approved the current head" \
@@ -30,9 +35,9 @@ gh api -X PATCH "repos/$REPO" -F allow_merge_commit=true -F delete_branch_on_mer
 echo "== ruleset on default branch"
 checks_json="[]"
 if ((${#CHECKS[@]})); then
-  checks_json=$(printf '%s\n' "${CHECKS[@]}" | python3 -c 'import json,sys; print(json.dumps([{"context": l.strip()} for l in sys.stdin if l.strip()]))')
+  checks_json=$(printf '%s\n' "${CHECKS[@]}" | "$PY" -c 'import json,sys; print(json.dumps([{"context": l.strip()} for l in sys.stdin if l.strip()]))')
 fi
-body=$(python3 - "$checks_json" <<'PY'
+body=$("$PY" - "$checks_json" <<'PY'
 import json, sys
 checks = json.loads(sys.argv[1])
 rules = [

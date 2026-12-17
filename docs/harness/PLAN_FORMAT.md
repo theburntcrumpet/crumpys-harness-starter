@@ -45,3 +45,6 @@ Anywhere in the file (usually a final "Open questions" section):
 - `manual = ["M7"]`: milestones or tasks a human is doing. The harness waits until they're
   ticked and never works on them.
 - `paused = true`: the harness does nothing.
+- `[checks] local` entries like `{ run = "cargo test", after = "M0.5" }` only run once that task
+  is ticked. `validate` fails if `after` names a task that isn't in the plan.
+- `required_checks` only apply once a branch contains `.github/workflows/`.

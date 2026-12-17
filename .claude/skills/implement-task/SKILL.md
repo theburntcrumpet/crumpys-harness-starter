@@ -38,8 +38,14 @@ git checkout -B <branch> origin/<base>
   reversible choices, just make them and list them under "Decisions made" in the PR body.
 
 ## 4. Check
-- Run every command in `harness.toml` `[checks] local` that's relevant to what you touched, and
-  make them pass. CI is the final gate, but don't push known-red code.
+- `python3 scripts/harness/harness.py checks` lists the `[checks] local` commands that apply
+  at this point in the plan (it reads the plan in your working tree, so tick your task first if
+  your task is the one that makes a check available). Run the ones relevant to what you
+  touched, and make them pass. CI is the final gate, but don't push known-red code.
+- If a check fails because a tool is missing from the cloud environment (not because of your
+  code), don't work around it: say so in the PR body under "Environment", so the human can fix
+  `docs/WORKFLOW.md` and re-run `harness-setup`.
+- If you add a CI job, add it to the gate job's `needs` in the same PR.
 - Read `git diff origin/<base>` start to finish once, as if you were the reviewer.
 
 ## 5. Tick the task, commit, push

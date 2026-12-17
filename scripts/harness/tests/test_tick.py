@@ -73,11 +73,8 @@ class TickTest(unittest.TestCase):
         }
         self.state_path = Path(self.tmp.name) / "state.json"
         self.state_path.write_text(json.dumps(self.state))
-        bindir = Path(self.tmp.name) / "bin"
-        bindir.mkdir()
-        (bindir / "gh").write_text(f"#!/bin/sh\nexec {sys.executable} {HERE / 'fake_gh.py'} \"$@\"\n")
-        (bindir / "gh").chmod(0o755)
-        self.env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "FAKE_GH_STATE": str(self.state_path)}
+        # HARNESS_GH, not a PATH shim: on Windows a shim would lose to the real gh.exe
+        self.env = {**os.environ, "HARNESS_GH": str(HERE / "fake_gh.py"), "FAKE_GH_STATE": str(self.state_path)}
 
     def tearDown(self):
         self.tmp.cleanup()

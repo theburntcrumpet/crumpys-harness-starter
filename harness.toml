@@ -19,6 +19,8 @@ max_fix_rounds = 3
 merge_method = "merge"
 
 # Check names that must pass. Empty = every check reported on the PR's head commit.
+# Ignored until a branch has .github/workflows/, so the gate job (e.g. "ci-ok") can be set
+# during planning, before CI exists. harness-setup fills this from docs/WORKFLOW.md.
 required_checks = []
 
 # GitHub logins whose comments count (verdict markers and human feedback).
@@ -36,4 +38,7 @@ context_docs = ["docs/SUMMARY.md", "docs/FEATURES.md", "docs/TECHSTACK.md"]
 
 [checks]
 # Fast commands the author runs before pushing. CI is still the gate.
+# A plain string runs from the start; {run = "...", after = "M0.5"} only once task M0.5 is
+# ticked (before then the tooling it needs doesn't exist). `harness.py checks` lists what applies.
+# harness-setup fills this from docs/WORKFLOW.md.
 local = []

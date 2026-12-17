@@ -1,5 +1,9 @@
 # Setting up the routine
 
+> **This is the generic guide.** Use the `harness-setup` skill after planning: it replaces this
+> file with a checklist for your project (exact commands, hosts, setup script, check rollout),
+> generated from `docs/WORKFLOW.md`.
+
 About 15 minutes, once per project. You need a Pro or Max plan with Claude Code on the web enabled,
 and the Claude GitHub app connected to the repo.
 

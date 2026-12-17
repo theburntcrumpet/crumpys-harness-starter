@@ -34,9 +34,9 @@ Each milestone is a stack of small PRs (~200–400 lines), each with its own tes
   - Accept: <test command> runs at least one passing test
 - [ ] **M0.3** CI workflow running build, lint and all tests on every pull request (any base branch)
   - Accept: workflow triggers on `pull_request` without a branch filter, and on pushes to main
-  - Notes: the PR body lists the job names, so the human can re-run `scripts/harness/setup-github.sh <repo> "<job>" ...` after merge
+  - Accept: jobs are named as in `docs/WORKFLOW.md`, plus a gate job `ci-ok` that `needs:` all of them, runs `if: always()`, and fails unless each succeeded or was skipped
 - [ ] **M0.4** E2E harness with one smoke test, run in CI
-  - Accept: <...>
+  - Accept: CI job `e2e` runs it and is in `ci-ok`'s `needs`
 
 ### M1 – <First vertical slice>
 - [ ] **M1.1** <...>
@@ -49,5 +49,7 @@ Each milestone is a stack of small PRs (~200–400 lines), each with its own tes
 - CI runs everything on every PR. A PR merges only when green and reviewed.
 
 ## 5. Open questions
+- [ ] **Q0** Turn on required checks: once M0.3 has merged, run phase 2 from `docs/harness/ROUTINE_SETUP.md` so GitHub requires `ci-ok`, then tick this.
+  Blocks: M0.4
 - [ ] **Q1** <question>
   Blocks: <milestone or task ids, or omit if it blocks nothing>

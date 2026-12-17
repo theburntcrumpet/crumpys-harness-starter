@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -200,6 +201,39 @@ def parse_plan(text: str) -> Plan:
     if not tasks:
         errors.append("plan has no tasks (expected lines like '- [ ] **M1.1** Title')")
     return Plan(milestones, tasks, questions, errors)
+
+
+def local_checks(cfg: dict) -> list[tuple[str, str | None]]:
+    """[checks] local as (command, after-task-id or None).
+
+    Entries are either a plain command string, or a table {run = "...", after = "M0.5"} for a
+    command that only works once that task is done (the tooling it needs doesn't exist before).
+    """
+    out = []
+    for i, item in enumerate(cfg.get("checks", {}).get("local", [])):
+        if isinstance(item, str):
+            out.append((item, None))
+        elif isinstance(item, dict) and isinstance(item.get("run"), str):
+            after = item.get("after")
+            out.append((item["run"], str(after) if after else None))
+        else:
+            raise HarnessError(f"[checks] local entry {i} must be a string or {{run = ..., after = ...}}")
+    return out
+
+
+def applicable_checks(cfg: dict, plan: Plan) -> tuple[list[str], list[tuple[str, str]]]:
+    """Split local checks into (run now, [(skipped, needs task)]) by what's ticked in `plan`."""
+    done = {t.id for t in plan.tasks if t.done}
+    ids = {t.id for t in plan.tasks}
+    run_now, skipped = [], []
+    for cmd, after in local_checks(cfg):
+        # A split task (M0.5 -> M0.5a, M0.5b) counts as done when all its parts are.
+        parts = [i for i in ids if i == after or (after and i.startswith(after) and i[len(after):].isalpha())]
+        if after is None or (parts and all(p in done for p in parts)):
+            run_now.append(cmd)
+        else:
+            skipped.append((cmd, after))
+    return run_now, skipped
 
 
 def is_manual(cfg: dict, task: Task) -> bool:
@@ -413,9 +447,12 @@ def ci_state(check_runs: list[dict], statuses: list[dict], required: list[str], 
     """Overall CI result for a commit.
 
     has_ci=False means the commit has no CI workflows at all (a new project before its CI task
-    lands). Then "no checks reported" counts as success rather than waiting forever. Once a
-    workflow exists on the branch, its checks are required like any other.
+    lands). Then "no checks reported" counts as success rather than waiting forever, and
+    `required` is not enforced yet, so required_checks can be set during planning, before the
+    jobs exist. Once a workflow exists on the branch, its checks are required like any other.
     """
+    if not has_ci:
+        required = []
     results: dict[str, tuple[int, str]] = {}
     for cr in check_runs:
         if cr.get("status") != "completed":
@@ -437,7 +474,7 @@ def ci_state(check_runs: list[dict], statuses: list[dict], required: list[str], 
     else:
         states = [s for _, s in results.values()]
     if not states:
-        return "success" if (not has_ci and not required) else "pending"
+        return "success" if not has_ci else "pending"
     if "failure" in states:
         return "failure"
     if "pending" in states:
@@ -493,6 +530,14 @@ def git(*args: str, check: bool = True) -> str:
     return run(["git", *args], check=check).stdout.strip()
 
 
+def gh_command() -> list[str]:
+    """`gh`, or a stand-in for tests: HARNESS_GH names a program (a .py file runs with this Python)."""
+    override = os.environ.get("HARNESS_GH")
+    if not override:
+        return ["gh"]
+    return [sys.executable, override] if override.endswith(".py") else [override]
+
+
 class GitHub:
     """Thin REST wrapper over `gh api` (GraphQL is blocked by the cloud proxy, so REST only)."""
 
@@ -501,7 +546,7 @@ class GitHub:
 
     def call(self, method: str, path: str, body: dict | None = None, accept: str | None = None,
              ok_codes: tuple[int, ...] = ()) -> object:
-        cmd = ["gh", "api", "-X", method, path.replace("{repo}", self.repo), "-i"]
+        cmd = [*gh_command(), "api", "-X", method, path.replace("{repo}", self.repo), "-i"]
         if accept:
             cmd += ["-H", f"Accept: {accept}"]
         if body is not None:
@@ -733,7 +778,12 @@ def emit(obj: dict) -> None:
 def cmd_validate(args, cfg) -> int:
     text = Path(cfg["plan"]).read_text(encoding="utf-8") if not args.file else Path(args.file).read_text(encoding="utf-8")
     plan = parse_plan(text)
-    for e in plan.errors:
+    errors = list(plan.errors)
+    ids = {t.id for t in plan.tasks}
+    for cmd, after in local_checks(cfg):
+        if after and not any(i == after or (i.startswith(after) and i[len(after):].isalpha()) for i in ids):
+            errors.append(f"[checks] local: {cmd!r} has after = {after!r}, which isn't a task in the plan")
+    for e in errors:
         print(f"ERROR {e}")
     done = sum(t.done for t in plan.tasks)
     print(f"{len(plan.milestones)} milestones, {len(plan.tasks)} tasks ({done} done), "
@@ -747,7 +797,21 @@ def cmd_validate(args, cfg) -> int:
                 flags.append("blocked by " + ",".join(q.id for q in blocking_questions(plan, t)))
             print(f"  next: {t.id} {t.title}" + (f"  [{'; '.join(flags)}]" if flags else ""))
             break
-    return 1 if plan.errors else 0
+    return 1 if errors else 0
+
+
+def cmd_checks(args, cfg) -> int:
+    """Local checks that apply to the working tree (its plan says which tasks are done)."""
+    text = Path(args.file or cfg["plan"]).read_text(encoding="utf-8")
+    run_now, skipped = applicable_checks(cfg, parse_plan(text))
+    if args.json:
+        emit({"run": run_now, "skipped": [{"run": c, "after": a} for c, a in skipped]})
+        return 0
+    for c in run_now:
+        print(c)
+    for c, a in skipped:
+        print(f"# skipped until {a} is done: {c}", file=sys.stderr)
+    return 0
 
 
 def cmd_next(args, cfg) -> int:
@@ -889,6 +953,10 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("validate", help="check the plan parses (offline)")
     s.add_argument("--file")
     s.set_defaults(fn=cmd_validate)
+    s = sub.add_parser("checks", help="print the [checks] local commands that apply to this working tree")
+    s.add_argument("--file", help="plan file (default: the plan in harness.toml, as checked out)")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_checks)
     sub.add_parser("next", help="print the next action without doing anything").set_defaults(fn=cmd_next)
     sub.add_parser("status", help="human-readable state of plan, stack and issues").set_defaults(fn=cmd_status)
     sub.add_parser("tick", help="do bookkeeping (merges, issues) and print the heavy action").set_defaults(fn=cmd_tick)

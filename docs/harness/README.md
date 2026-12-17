@@ -65,14 +65,20 @@ On a public repo, only comments from `trusted` accounts (default: the repo owner
 else's comments, including fake verdict markers, are ignored.
 
 ## Files
+- `docs/WORKFLOW.md` (written by `plan-project`): the project's CI jobs, author checks, cloud
+  environment, harness settings and checkpoints. The source for everything below that
+  `harness-setup` generates.
 - `harness.toml`: configuration
 - `scripts/harness/harness.py`: the deterministic state engine (stdlib Python, tested:
   `python3 -m unittest discover -s scripts/harness/tests`)
-- `scripts/harness/setup-github.sh`: one-time labels, merge settings and branch ruleset
+- `scripts/harness/setup-github.sh`: labels, merge settings and branch ruleset (generic)
+- `scripts/harness/setup-project.sh` / `.ps1`, `cloud-env-setup.sh`, `verify-env.sh`: generated
+  per project by `harness-setup`
 - `.claude/skills/`: `harness-tick`, `implement-task`, `review-pr`, `address-review` (used by the
-  routine); `plan-project`, `plan-milestone`, `harness-status` (for you)
+  routine); `plan-project`, `harness-setup`, `plan-milestone`, `harness-status` (for you)
 - `docs/harness/PLAN_FORMAT.md`: the plan syntax
-- `docs/harness/ROUTINE_SETUP.md`: setting up the routine
+- `docs/harness/ROUTINE_SETUP.md`: setting up the routine (generated per project by
+  `harness-setup`)
 
 ## Costs and limits
 Cloud scheduled tasks draw on your normal Claude subscription usage, the same pool as your

@@ -90,9 +90,12 @@ class CiTests(unittest.TestCase):
     def test_no_ci_yet(self):
         # brand-new repo: no workflows, nothing reported -> don't wait forever
         self.assertEqual(h.ci_state([], [], [], has_ci=False), "success")
-        # but required checks, or a workflow on the branch, mean we wait for results
-        self.assertEqual(h.ci_state([], [], ["build"], has_ci=False), "pending")
+        # required checks decided during planning don't apply until a workflow exists
+        self.assertEqual(h.ci_state([], [], ["ci-ok"], has_ci=False), "success")
+        # once a workflow is on the branch, we wait for results
         self.assertEqual(h.ci_state([], [], [], has_ci=True), "pending")
+        self.assertEqual(h.ci_state([], [], ["ci-ok"], has_ci=True), "pending")
+        self.assertEqual(h.ci_state([self.run_("lint", "completed", "success")], [], ["ci-ok"], has_ci=True), "pending")
         # and any reported failure still fails
         self.assertEqual(h.ci_state([self.run_("a", "completed", "failure")], [], [], has_ci=False), "failure")
 
@@ -308,3 +311,44 @@ class RestackTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LocalChecksTests(unittest.TestCase):
+    PLAN = """### M0 – Foundations
+- [x] **M0.1** Scaffolding
+- [x] **M0.2a** Rust skeleton, part 1
+- [ ] **M0.2b** Rust skeleton, part 2
+- [ ] **M0.3** Frontend skeleton
+"""
+
+    def cfg(self, local):
+        return {"checks": {"local": local}}
+
+    def test_staging(self):
+        plan = h.parse_plan(self.PLAN)
+        cfg = self.cfg(["python -m unittest",
+                        {"run": "make fmt", "after": "M0.1"},
+                        {"run": "cargo test", "after": "M0.2"},
+                        {"run": "pnpm test", "after": "M0.3"}])
+        run_now, skipped = h.applicable_checks(cfg, plan)
+        self.assertEqual(run_now, ["python -m unittest", "make fmt"])
+        self.assertEqual(skipped, [("cargo test", "M0.2"), ("pnpm test", "M0.3")])
+        # ticking the last split part makes M0.2 done
+        run_now, _ = h.applicable_checks(cfg, h.parse_plan(self.PLAN.replace("[ ] **M0.2b**", "[x] **M0.2b**")))
+        self.assertIn("cargo test", run_now)
+
+    def test_bad_entries(self):
+        with self.assertRaises(h.HarnessError):
+            h.local_checks(self.cfg([{"after": "M0.1"}]))
+
+    def test_validate_flags_unknown_after(self):
+        with tempfile.TemporaryDirectory() as d:
+            plan = Path(d) / "plan.md"
+            plan.write_text(self.PLAN, encoding="utf-8")
+            toml = Path(d) / "harness.toml"
+            toml.write_text(f'plan = "{plan.as_posix()}"\n[checks]\nlocal = [{{run = "x", after = "M9.9"}}]\n',
+                            encoding="utf-8")
+            self.assertEqual(h.main(["--config", str(toml), "validate"]), 1)
+            toml.write_text(f'plan = "{plan.as_posix()}"\n[checks]\nlocal = [{{run = "x", after = "M0.2"}}]\n',
+                            encoding="utf-8")
+            self.assertEqual(h.main(["--config", str(toml), "validate"]), 0)

@@ -25,3 +25,5 @@ This repo is built from `docs/IMPLEMENTATION_PLAN.md` by an autonomous harness
 - Decisions the plan doesn't make: small and reversible, make them and say so in the PR.
   Otherwise ask (`harness.py ask`), don't guess.
 - Tests come with the change, never later.
+- A new CI job goes in `ci-ok`'s `needs` in the same PR. Job names and author checks are listed
+  in `docs/WORKFLOW.md`; keep them in step.

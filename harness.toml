@@ -1,0 +1,39 @@
+# Plan harness configuration. See docs/harness/README.md.
+
+plan = "docs/IMPLEMENTATION_PLAN.md"
+base_branch = "main"
+
+# Stop everything (the routine keeps firing but does nothing). Starts true: flip it after setup.
+paused = true
+
+# Milestones or task ids a human is doing; the harness waits for them to be ticked.
+manual = []
+
+# How many unmerged PRs may be stacked at once.
+max_open_prs = 3
+# After this many 'changes' verdicts / CI fix attempts on one PR, hand it to a human.
+max_review_rounds = 3
+max_fix_rounds = 3
+
+# merge keeps each PR's commits plus a merge commit (best for bisecting a stack).
+merge_method = "merge"
+
+# Check names that must pass. Empty = every check reported on the PR's head commit.
+required_checks = []
+
+# GitHub logins whose comments count (verdict markers and human feedback).
+# Empty = the repository owner. Everyone else is ignored - important on a public repo.
+trusted = []
+
+# Optional prefix for harness branches, e.g. "h/" -> h/m8/01-slug
+branch_prefix = ""
+
+# owner/name; empty = work it out from the git remote.
+repo = ""
+
+# Docs Claude reads before implementing or reviewing.
+context_docs = ["docs/SUMMARY.md", "docs/FEATURES.md", "docs/TECHSTACK.md"]
+
+[checks]
+# Fast commands the author runs before pushing. CI is still the gate.
+local = []

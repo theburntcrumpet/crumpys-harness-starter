@@ -409,7 +409,13 @@ def escalate(pr: PR, reason: str) -> dict:
 GOOD = {"success", "neutral", "skipped"}
 
 
-def ci_state(check_runs: list[dict], statuses: list[dict], required: list[str]) -> str:
+def ci_state(check_runs: list[dict], statuses: list[dict], required: list[str], has_ci: bool = True) -> str:
+    """Overall CI result for a commit.
+
+    has_ci=False means the commit has no CI workflows at all (a new project before its CI task
+    lands). Then "no checks reported" counts as success rather than waiting forever. Once a
+    workflow exists on the branch, its checks are required like any other.
+    """
     results: dict[str, tuple[int, str]] = {}
     for cr in check_runs:
         if cr.get("status") != "completed":
@@ -431,7 +437,7 @@ def ci_state(check_runs: list[dict], statuses: list[dict], required: list[str]) 
     else:
         states = [s for _, s in results.values()]
     if not states:
-        return "pending"
+        return "success" if (not has_ci and not required) else "pending"
     if "failure" in states:
         return "failure"
     if "pending" in states:
@@ -585,7 +591,7 @@ def collect(cfg: dict) -> World:
         pr.task = tm.group(1) if tm else None
         runs = gh.call("GET", f"repos/{{repo}}/commits/{sha}/check-runs?per_page=100").get("check_runs", [])
         statuses = gh.call("GET", f"repos/{{repo}}/commits/{sha}/status").get("statuses", [])
-        pr.ci = ci_state(runs, statuses, cfg.get("required_checks") or [])
+        pr.ci = ci_state(runs, statuses, cfg.get("required_checks") or [], has_ci=has_workflows(sha, pr.head))
         comments = []
         for c in gh.pages(f"repos/{{repo}}/issues/{pr.number}/comments"):
             comments.append({"body": c.get("body"), "user": c["user"]["login"], "created_at": c["created_at"]})
@@ -640,6 +646,15 @@ def add_label(gh: GitHub, pr: int, label: str) -> None:
 
 def remove_label(gh: GitHub, pr: int, label: str) -> None:
     gh.call("DELETE", f"repos/{{repo}}/issues/{pr}/labels/{label}", ok_codes=(404,))
+
+
+def has_workflows(sha: str, branch: str) -> bool:
+    """Does this commit contain any CI workflow? Unknown counts as yes (the safe answer)."""
+    run(["git", "fetch", "--quiet", "origin", branch], check=False)
+    proc = run(["git", "ls-tree", "--name-only", sha, ".github/workflows/"], check=False)
+    if proc.returncode != 0:
+        return True
+    return bool(proc.stdout.strip())
 
 
 def plan_task_done_at(cfg: dict, ref: str, task_id: str) -> bool:

@@ -34,6 +34,7 @@ Each milestone is a stack of small PRs (~200–400 lines), each with its own tes
   - Accept: <test command> runs at least one passing test
 - [ ] **M0.3** CI workflow running build, lint and all tests on every pull request (any base branch)
   - Accept: workflow triggers on `pull_request` without a branch filter, and on pushes to main
+  - Notes: the PR body lists the job names, so the human can re-run `scripts/harness/setup-github.sh <repo> "<job>" ...` after merge
 - [ ] **M0.4** E2E harness with one smoke test, run in CI
   - Accept: <...>
 

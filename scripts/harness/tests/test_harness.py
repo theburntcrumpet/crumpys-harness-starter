@@ -87,6 +87,15 @@ class CiTests(unittest.TestCase):
         self.assertEqual(h.ci_state([self.run_("a", "completed", "failure"), self.run_("b", "in_progress", i=2)], [], []), "failure")
         self.assertEqual(h.ci_state([self.run_("e2e", "completed", "skipped")], [], []), "success")
 
+    def test_no_ci_yet(self):
+        # brand-new repo: no workflows, nothing reported -> don't wait forever
+        self.assertEqual(h.ci_state([], [], [], has_ci=False), "success")
+        # but required checks, or a workflow on the branch, mean we wait for results
+        self.assertEqual(h.ci_state([], [], ["build"], has_ci=False), "pending")
+        self.assertEqual(h.ci_state([], [], [], has_ci=True), "pending")
+        # and any reported failure still fails
+        self.assertEqual(h.ci_state([self.run_("a", "completed", "failure")], [], [], has_ci=False), "failure")
+
     def test_latest_run_wins_and_required(self):
         runs = [self.run_("a", "completed", "failure", 1), self.run_("a", "completed", "success", 5)]
         self.assertEqual(h.ci_state(runs, [], []), "success")
@@ -225,6 +234,31 @@ class DecideTests(unittest.TestCase):
 
 def sh(cwd, *cmd):
     return subprocess.run(cmd, cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+class WorkflowDetectionTests(unittest.TestCase):
+    def test_detects_workflows_per_commit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sh(tmp, "git", "init", "-q", "-b", "main")
+            sh(tmp, "git", "config", "user.email", "t@t")
+            sh(tmp, "git", "config", "user.name", "t")
+            Path(tmp, "README.md").write_text("x")
+            sh(tmp, "git", "add", ".")
+            sh(tmp, "git", "commit", "-qm", "a")
+            before = sh(tmp, "git", "rev-parse", "HEAD")
+            Path(tmp, ".github/workflows").mkdir(parents=True)
+            Path(tmp, ".github/workflows/ci.yml").write_text("on: pull_request")
+            sh(tmp, "git", "add", ".")
+            sh(tmp, "git", "commit", "-qm", "ci")
+            after = sh(tmp, "git", "rev-parse", "HEAD")
+            cwd = os.getcwd()
+            os.chdir(tmp)
+            try:
+                self.assertFalse(h.has_workflows(before, "main"))
+                self.assertTrue(h.has_workflows(after, "main"))
+                self.assertTrue(h.has_workflows("0" * 40, "main"))  # unknown commit -> assume CI exists
+            finally:
+                os.chdir(cwd)
 
 
 class RestackTests(unittest.TestCase):

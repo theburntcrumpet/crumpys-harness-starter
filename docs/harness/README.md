@@ -35,7 +35,8 @@ State lives only in the repo and on GitHub, so you can always see it:
 memory. The reviewer sees only the diff, the task, the docs and CI, never the author's reasoning.
 A new push invalidates the old verdict, because verdicts are per commit.
 
-**What blocks a merge.** All of these must hold: CI green on the head commit, a reviewer
+**What blocks a merge.** All of these must hold: CI green on the head commit (before
+the project has any `.github/workflows/`, "no checks" counts as green, so M0 can bootstrap CI), a reviewer
 `approve` for that commit, no unaddressed comment from you, and no `harness:hold` label. The PR
 must also tick its task. The bottom of the stack merges first, with a merge commit, so every
 task stays one bisectable merge on `main`.

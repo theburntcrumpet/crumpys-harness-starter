@@ -7,7 +7,13 @@ and the Claude GitHub app connected to the repo.
 ```bash
 scripts/harness/setup-github.sh <owner>/<repo> "<CI check name>" "<another check name>"
 ```
-Use the job names exactly as they show on a PR's checks list. This:
+The check names are your CI jobs' `name:` values, exactly as a PR's checks list shows them.
+**No CI yet (new project)?** Run it with just the repo: `scripts/harness/setup-github.sh <owner>/<repo>`.
+The harness copes: until a branch contains `.github/workflows/`, "no checks" counts as passing,
+and once CI exists every reported check has to be green before it merges. When the M0 CI task
+has merged, run the script again with the job names so GitHub enforces them too.
+
+This:
 - creates the labels
 - turns on merge commits and auto-deleting merged branches
 - adds a ruleset so the default branch only changes through PRs with green required checks

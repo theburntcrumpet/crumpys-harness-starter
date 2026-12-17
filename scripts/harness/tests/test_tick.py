@@ -98,6 +98,15 @@ class TickTest(unittest.TestCase):
         self.assertEqual(action["pr"], 2)
         self.assertEqual(action["notes"][0], "merged #1; retargeted #2 to main")
 
+    def test_refused_branch_delete_doesnt_fail_the_tick(self):
+        self.state["refuse_branch_delete"] = True
+        self.state_path.write_text(json.dumps(self.state))
+        action, st = self.tick()
+        self.assertIn(("PUT", "repos/me/proj/pulls/1/merge"), [(m, p) for m, p, _ in st["log"]])
+        self.assertEqual(action["action"], "review")
+        self.assertEqual(action["pr"], 2)
+        self.assertIn("left branch m2/01-book-entity", action["notes"][0])
+
     def test_paused_does_nothing(self):
         (self.work / "harness.toml").write_text('repo = "me/proj"\npaused = true\n')
         action, st = self.tick()

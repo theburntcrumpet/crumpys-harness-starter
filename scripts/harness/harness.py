@@ -763,7 +763,13 @@ def do_merge(w: World, number: int) -> str:
         notes.append(f"retargeted #{uppers[0].number} to {cfg['base_branch']}")
         if cfg["merge_method"] != "merge":
             notes += restack(cfg, cfg["base_branch"], pr.head_sha, uppers)
-    gh.call("DELETE", f"repos/{{repo}}/git/refs/heads/{pr.head}", ok_codes=(404, 422))
+    # Best effort: the merge is done, so nothing below may fail the tick. With the repo's
+    # delete_branch_on_merge on (setup-github.sh sets it) GitHub has usually deleted the branch
+    # already, and the cloud GitHub proxy refuses branch deletes (403) anyway.
+    try:
+        gh.call("DELETE", f"repos/{{repo}}/git/refs/heads/{pr.head}", ok_codes=(404, 422))
+    except HarnessError as e:
+        notes.append(f"left branch {pr.head} for GitHub's auto-delete (delete refused: {str(e)[:120]})")
     return "; ".join(notes)
 
 

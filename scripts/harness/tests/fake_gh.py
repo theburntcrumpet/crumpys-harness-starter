@@ -70,5 +70,7 @@ if path_only == f"repos/{repo}/labels":
 if re.fullmatch(rf"repos/{repo}/issues/\d+/labels(/.*)?", path_only):
     out([] if method != "DELETE" else None, 200)
 if re.fullmatch(rf"repos/{repo}/git/refs/heads/.+", path_only):
+    if state.get("refuse_branch_delete"):  # what the cloud GitHub proxy does
+        out({"message": "Forbidden"}, 403)
     out(None, 204)
 out({"message": f"fake gh: no route for {method} {path}"}, 404)

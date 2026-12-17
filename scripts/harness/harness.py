@@ -23,8 +23,10 @@ import os
 import re
 import subprocess
 import sys
+import time
 import tomllib
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 # --------------------------------------------------------------------------- #
@@ -36,13 +38,16 @@ LABEL_APPROVED = "harness:approved"
 LABEL_CHANGES = "harness:changes"
 LABEL_NEEDS_HUMAN = "harness:needs-human"
 LABEL_HOLD = "harness:hold"
+LABEL_LOCK = "harness:lock"
 ALL_LABELS = {
     LABEL: ("5319e7", "Managed by the plan harness"),
     LABEL_APPROVED: ("0e8a16", "Harness reviewer approved the current head"),
     LABEL_CHANGES: ("d93f0b", "Harness reviewer requested changes"),
     LABEL_NEEDS_HUMAN: ("b60205", "Harness gave up; a human needs to look"),
     LABEL_HOLD: ("fbca04", "Human says: do not merge this yet"),
+    LABEL_LOCK: ("c5def5", "The harness's run lock (one closed issue; don't edit)"),
 }
+LOCK_RE = re.compile(r"<!-- harness:lock run=(\S+) started=(\S+) actions=(\d+) released=([01]) -->")
 
 MARKER = "<!-- harness:"
 VERDICT_RE = re.compile(r"<!-- harness:verdict sha=([0-9a-f]{7,40}) verdict=(approve|changes) -->")
@@ -72,6 +77,11 @@ DEFAULT_CONFIG = {
     "repo": "",
     "checks": {"local": []},
     "context_docs": [],
+    # One routine run loops tick -> action until one of these runs out (see harness-tick).
+    "max_actions_per_run": 6,
+    "run_budget_minutes": 45,
+    "ci_wait_minutes": 20,
+    "wait_poll_seconds": 60,
 }
 
 
@@ -774,6 +784,95 @@ def do_merge(w: World, number: int) -> str:
 
 
 # --------------------------------------------------------------------------- #
+# Run lock and budget (multi-action runs)
+# --------------------------------------------------------------------------- #
+
+def now_utc() -> datetime:
+    """Current time; HARNESS_NOW (ISO 8601) overrides it in tests."""
+    fixed = os.environ.get("HARNESS_NOW")
+    return datetime.fromisoformat(fixed) if fixed else datetime.now(timezone.utc)
+
+
+def iso(t: datetime) -> str:
+    return t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+@dataclass
+class Lock:
+    issue: int | None = None
+    run: str | None = None
+    started: datetime | None = None
+    actions: int = 0
+    released: bool = True
+
+
+def read_lock(gh: GitHub, trusted: set[str]) -> Lock:
+    """The lock is the body of one closed issue labelled harness:lock, written by a trusted login."""
+    for i in gh.pages(f"repos/{{repo}}/issues?state=all&labels={LABEL_LOCK}"):
+        if "pull_request" in i or (i.get("user") or {}).get("login") not in trusted:
+            continue
+        m = LOCK_RE.search(i.get("body") or "")
+        if not m:
+            return Lock(issue=i["number"])
+        return Lock(i["number"], m.group(1), datetime.fromisoformat(m.group(2).replace("Z", "+00:00")),
+                    int(m.group(3)), m.group(4) == "1")
+    return Lock()
+
+
+def write_lock(gh: GitHub, lock: Lock, run: str, started: datetime, actions: int, released: bool) -> Lock:
+    body = (f"<!-- harness:lock run={run} started={iso(started)} actions={actions} released={int(released)} -->\n"
+            "The plan harness keeps its run lock here, so only one routine run works at a time. "
+            "Don't edit it. If a crashed run left it held, it expires on its own after "
+            "`run_budget_minutes` + 30 minutes.")
+    if lock.issue is None:
+        ensure_labels(gh)
+        created = gh.call("POST", "repos/{repo}/issues",
+                          {"title": "Harness run lock", "body": body, "labels": [LABEL_LOCK]})
+        gh.call("PATCH", f"repos/{{repo}}/issues/{created['number']}", {"state": "closed"})
+        number = created["number"]
+    else:
+        gh.call("PATCH", f"repos/{{repo}}/issues/{lock.issue}", {"body": body})
+        number = lock.issue
+    return Lock(number, run, started, actions, released)
+
+
+def lock_expiry(cfg: dict, lock: Lock) -> datetime:
+    return lock.started + timedelta(minutes=int(cfg["run_budget_minutes"]) + 30)
+
+
+def acquire_lock(cfg: dict, gh: GitHub, trusted: set[str], run: str) -> tuple[Lock | None, str]:
+    """Take or keep the run lock for `run`. Returns (lock, "") or (None, why not)."""
+    lock = read_lock(gh, trusted)
+    if lock.run == run and not lock.released:
+        return lock, ""
+    if lock.run == run and lock.released:
+        return None, f"run {run} already released the lock; start a new run"
+    if lock.run and not lock.released and now_utc() < lock_expiry(cfg, lock):
+        return None, (f"run {lock.run} holds the lock (started {iso(lock.started)}, "
+                      f"expires {iso(lock_expiry(cfg, lock))}); not starting a second run")
+    mine = write_lock(gh, lock, run, now_utc(), 0, False)
+    time.sleep(float(os.environ.get("HARNESS_LOCK_SETTLE_SECONDS", "3")))
+    check = read_lock(gh, trusted)
+    if check.run != run:
+        return None, f"lost the race for the lock to run {check.run}"
+    return mine, ""
+
+
+def budget_left(cfg: dict, lock: Lock) -> str:
+    """'' if this run may start another heavy action, else why not."""
+    used = (now_utc() - lock.started).total_seconds() / 60
+    if lock.actions >= int(cfg["max_actions_per_run"]):
+        return f"run budget used: {lock.actions} actions (max_actions_per_run)"
+    if used >= int(cfg["run_budget_minutes"]):
+        return f"run budget used: {used:.0f} minutes (run_budget_minutes)"
+    return ""
+
+
+def worktree_dirty() -> str:
+    return git("status", "--porcelain", check=False)
+
+
+# --------------------------------------------------------------------------- #
 # CLI commands
 # --------------------------------------------------------------------------- #
 
@@ -852,10 +951,28 @@ def cmd_status(args, cfg) -> int:
 
 
 def cmd_tick(args, cfg) -> int:
-    """Do the cheap bookkeeping, then print the single heavy action for Claude."""
+    """Do the cheap bookkeeping, then print the single heavy action for Claude.
+
+    With --run, this is one step of a multi-action run: it holds the run lock, counts actions
+    against the run budget, and says whether the caller should stop (`stop`) or wait for CI
+    (`wait`) instead of ending the run.
+    """
     notes: list[str] = []
+    lock = None
+    if args.run:
+        dirty = worktree_dirty()
+        if dirty:
+            emit({"action": "idle", "stop": True, "wait": False, "notes": notes,
+                  "summary": "the working tree has uncommitted changes after the last action; stopping. "
+                             f"Files:\n{dirty[:500]}"})
+            return 0
     for _ in range(10):
         w = collect(cfg)
+        if args.run and lock is None:
+            lock, why = acquire_lock(cfg, w.gh, w.trusted, args.run)
+            if lock is None:
+                emit({"action": "idle", "stop": True, "wait": False, "summary": why, "notes": notes})
+                return 0
         d = decide(cfg, w.plan, w.stack, w.stack_error, w.asked)
         if d["action"] == "merge":
             notes.append(do_merge(w, d["pr"]))
@@ -866,9 +983,64 @@ def cmd_tick(args, cfg) -> int:
             notes.append(ensure_issue(w, d["key"], d["title"], d["body"]))
             d = {"action": "idle", "summary": d["summary"]}
         d["notes"] = notes
+        if args.run:
+            if d["action"] == "idle":
+                # Worth waiting only if a CI result could turn into work.
+                d["wait"] = (not cfg.get("paused")) and any(p.ci == "pending" for p in w.stack)
+                d["stop"] = not d["wait"]
+            else:
+                why = budget_left(cfg, lock)
+                if why:
+                    d = {"action": "idle", "stop": True, "wait": False, "notes": notes,
+                         "summary": f"{why}; next would have been: {d['summary']}"}
+                else:
+                    lock = write_lock(w.gh, lock, args.run, lock.started, lock.actions + 1, False)
+                    d["stop"], d["wait"] = False, False
+                    d["run"] = {"id": args.run, "action_number": lock.actions,
+                                "max_actions": int(cfg["max_actions_per_run"])}
         emit(d)
         return 0
-    emit({"action": "idle", "summary": "merged 10 PRs this tick; stopping here", "notes": notes})
+    emit({"action": "idle", "summary": "merged 10 PRs this tick; stopping here", "notes": notes,
+          "stop": False, "wait": False})
+    return 0
+
+
+def cmd_wait(args, cfg) -> int:
+    """Block until a CI result gives this run work to do, CI stops pending, or time runs out."""
+    poll = float(cfg["wait_poll_seconds"])
+    deadline = now_utc() + timedelta(minutes=int(cfg["ci_wait_minutes"]))
+    while True:
+        w = collect(cfg)
+        lock = read_lock(w.gh, w.trusted)
+        if lock.run != args.run or lock.released:
+            emit({"ready": False, "summary": f"run {args.run} doesn't hold the lock"})
+            return 0
+        why = budget_left(cfg, lock)
+        if why:
+            emit({"ready": False, "summary": why})
+            return 0
+        d = decide(cfg, w.plan, w.stack, w.stack_error, w.asked)
+        if d["action"] != "idle":
+            emit({"ready": True, "summary": f"ready: {d['summary']}"})
+            return 0
+        if not any(p.ci == "pending" for p in w.stack):
+            emit({"ready": False, "summary": f"nothing pending to wait for: {d['summary']}"})
+            return 0
+        if now_utc() >= deadline:
+            emit({"ready": False, "summary": f"CI still pending after ci_wait_minutes={cfg['ci_wait_minutes']}"})
+            return 0
+        time.sleep(poll)
+
+
+def cmd_release(args, cfg) -> int:
+    gh = GitHub(detect_repo(cfg))
+    trusted = set(cfg.get("trusted") or []) or {gh.call("GET", "repos/{repo}")["owner"]["login"]}
+    lock = read_lock(gh, trusted)
+    if lock.run != args.run or lock.released:
+        emit({"released": False, "summary": f"run {args.run} doesn't hold the lock"})
+        return 0
+    write_lock(gh, lock, args.run, lock.started, lock.actions, True)
+    emit({"released": True, "summary": f"run {args.run} released the lock after {lock.actions} actions"})
     return 0
 
 
@@ -965,7 +1137,15 @@ def main(argv: list[str] | None = None) -> int:
     s.set_defaults(fn=cmd_checks)
     sub.add_parser("next", help="print the next action without doing anything").set_defaults(fn=cmd_next)
     sub.add_parser("status", help="human-readable state of plan, stack and issues").set_defaults(fn=cmd_status)
-    sub.add_parser("tick", help="do bookkeeping (merges, issues) and print the heavy action").set_defaults(fn=cmd_tick)
+    s = sub.add_parser("tick", help="do bookkeeping (merges, issues) and print the heavy action")
+    s.add_argument("--run", help="run id: hold the run lock and count this against the run budget")
+    s.set_defaults(fn=cmd_tick)
+    s = sub.add_parser("wait", help="wait (read-only) until pending CI gives this run work, or time runs out")
+    s.add_argument("--run", required=True)
+    s.set_defaults(fn=cmd_wait)
+    s = sub.add_parser("release", help="release the run lock at the end of a run")
+    s.add_argument("--run", required=True)
+    s.set_defaults(fn=cmd_release)
     sub.add_parser("labels", help="create the harness labels").set_defaults(fn=cmd_labels)
 
     s = sub.add_parser("branch-name", help="branch name for a task")

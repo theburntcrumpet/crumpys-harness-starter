@@ -74,16 +74,26 @@ class TickTest(unittest.TestCase):
         self.state_path = Path(self.tmp.name) / "state.json"
         self.state_path.write_text(json.dumps(self.state))
         # HARNESS_GH, not a PATH shim: on Windows a shim would lose to the real gh.exe
-        self.env = {**os.environ, "HARNESS_GH": str(HERE / "fake_gh.py"), "FAKE_GH_STATE": str(self.state_path)}
+        self.env = {**os.environ, "HARNESS_GH": str(HERE / "fake_gh.py"), "FAKE_GH_STATE": str(self.state_path),
+                    "HARNESS_LOCK_SETTLE_SECONDS": "0"}
 
     def tearDown(self):
         self.tmp.cleanup()
 
-    def tick(self):
-        p = subprocess.run([sys.executable, str(HARNESS), "tick"], cwd=self.work, env=self.env,
-                           capture_output=True, text=True)
+    def tick(self, *args, env=None):
+        p = subprocess.run([sys.executable, str(HARNESS), *(args or ("tick",))], cwd=self.work,
+                           env={**self.env, **(env or {})}, capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stderr)
         return json.loads(p.stdout), json.loads(self.state_path.read_text())
+
+    def config(self, text):
+        (self.work / "harness.toml").write_text('repo = "me/proj"\nrequired_checks = ["ci"]\n' + text)
+        sh(self.work, "git", "commit", "-qam", "config")  # a dirty tree would stop the run
+
+    def set_state(self, **changes):
+        st = json.loads(self.state_path.read_text())
+        st.update(changes)
+        self.state_path.write_text(json.dumps(st))
 
     def test_merges_bottom_retargets_then_reviews_next(self):
         action, st = self.tick()
@@ -106,6 +116,81 @@ class TickTest(unittest.TestCase):
         self.assertEqual(action["action"], "review")
         self.assertEqual(action["pr"], 2)
         self.assertIn("left branch m2/01-book-entity", action["notes"][0])
+
+    def lock_issue(self, st):
+        return next(i for i in st["issues"] if {"name": "harness:lock"} in i.get("labels", []))
+
+    def test_run_takes_the_lock_and_counts_actions(self):
+        action, st = self.tick("tick", "--run", "A")
+        self.assertEqual((action["action"], action["pr"]), ("review", 2))
+        self.assertEqual((action["stop"], action["wait"]), (False, False))
+        self.assertEqual(action["run"]["action_number"], 1)
+        lock = self.lock_issue(st)
+        self.assertEqual(lock["state"], "closed")
+        self.assertIn("run=A ", lock["body"])
+        self.assertIn("actions=1 released=0", lock["body"])
+        # the same run carries on and counts its next action
+        action, st = self.tick("tick", "--run", "A")
+        self.assertEqual(action["run"]["action_number"], 2)
+
+    def test_second_run_is_kept_out_until_release_or_expiry(self):
+        self.tick("tick", "--run", "A")
+        action, _ = self.tick("tick", "--run", "B")
+        self.assertEqual((action["action"], action["stop"]), ("idle", True))
+        self.assertIn("run A holds the lock", action["summary"])
+        # expired: B takes over
+        action, st = self.tick("tick", "--run", "B", env={"HARNESS_NOW": "2099-01-01T00:00:00+00:00"})
+        self.assertEqual(action["action"], "review")
+        self.assertIn("run=B ", self.lock_issue(st)["body"])
+        # released: C takes over straight away
+        out, st = self.tick("release", "--run", "B", env={"HARNESS_NOW": "2099-01-01T00:10:00+00:00"})
+        self.assertTrue(out["released"])
+        action, _ = self.tick("tick", "--run", "C", env={"HARNESS_NOW": "2099-01-01T00:11:00+00:00"})
+        self.assertEqual(action["action"], "review")
+        # a released run can't come back
+        action, _ = self.tick("tick", "--run", "B", env={"HARNESS_NOW": "2099-01-01T00:12:00+00:00"})
+        self.assertTrue(action["stop"])
+
+    def test_budget_stops_the_run_but_bookkeeping_still_happens(self):
+        self.config("max_actions_per_run = 1\n")
+        self.tick("tick", "--run", "A")
+        action, st = self.tick("tick", "--run", "A")
+        self.assertEqual((action["action"], action["stop"]), ("idle", True))
+        self.assertIn("max_actions_per_run", action["summary"])
+        # minutes run out too
+        self.config("run_budget_minutes = 10\n")
+        action, _ = self.tick("tick", "--run", "B", env={"HARNESS_NOW": "2099-01-01T00:00:00+00:00"})
+        self.assertEqual(action["action"], "review")  # A's lock expired: B starts fresh
+        action, _ = self.tick("tick", "--run", "B", env={"HARNESS_NOW": "2099-01-01T00:11:00+00:00"})
+        self.assertTrue(action["stop"])
+        self.assertIn("run_budget_minutes", action["summary"])
+
+    def test_waits_for_pending_ci_then_reports_ready(self):
+        st = json.loads(self.state_path.read_text())
+        sha2 = st["prs"]["2"]["head"]["sha"]
+        st["checks"][sha2] = [{"name": "ci", "status": "in_progress", "conclusion": None, "id": 9}]
+        self.state_path.write_text(json.dumps(st))
+        env = {"HARNESS_NOW": "2099-01-01T00:00:00+00:00"}
+        # one open PR at a time, so with #2 pending there's nothing to do but wait
+        self.config("max_open_prs = 1\nci_wait_minutes = 0\nwait_poll_seconds = 0\n")
+        action, _ = self.tick("tick", "--run", "A", env=env)  # merges #1; #2 is pending
+        self.assertEqual((action["action"], action["wait"], action["stop"]), ("idle", True, False))
+        out, _ = self.tick("wait", "--run", "A", env=env)
+        self.assertFalse(out["ready"])
+        self.assertIn("still pending", out["summary"])
+        st = json.loads(self.state_path.read_text())
+        st["checks"][sha2] = [{"name": "ci", "status": "completed", "conclusion": "success", "id": 10}]
+        self.state_path.write_text(json.dumps(st))
+        out, _ = self.tick("wait", "--run", "A", env=env)
+        self.assertTrue(out["ready"])
+        self.assertIn("review #2", out["summary"])
+
+    def test_dirty_tree_stops_the_run(self):
+        (self.work / "stray.txt").write_text("left behind")
+        action, st = self.tick("tick", "--run", "A")
+        self.assertEqual((action["action"], action["stop"]), ("idle", True))
+        self.assertIn("stray.txt", action["summary"])
+        self.assertFalse([c for c in st["log"] if c[0] != "GET"])
 
     def test_paused_does_nothing(self):
         (self.work / "harness.toml").write_text('repo = "me/proj"\npaused = true\n')

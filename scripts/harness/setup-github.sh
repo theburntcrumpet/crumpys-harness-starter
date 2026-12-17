@@ -24,7 +24,8 @@ for spec in "harness|5319e7|Managed by the plan harness" \
             "harness:approved|0e8a16|Harness reviewer approved the current head" \
             "harness:changes|d93f0b|Harness reviewer requested changes" \
             "harness:needs-human|b60205|Harness gave up; a human needs to look" \
-            "harness:hold|fbca04|Human says: do not merge this yet"; do
+            "harness:hold|fbca04|Human says: do not merge this yet" \
+            "harness:lock|c5def5|The harness's run lock (one closed issue; don't edit)"; do
   IFS='|' read -r name color desc <<<"$spec"
   gh label create "$name" --repo "$REPO" --color "$color" --description "$desc" --force >/dev/null
 done

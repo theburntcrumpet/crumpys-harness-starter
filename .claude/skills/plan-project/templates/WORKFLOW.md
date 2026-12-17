@@ -46,7 +46,7 @@ Checks that **can't** run in the cloud session (OS-specific, GPU, hardware) and 
 | Install in the setup script | <runtimes, compilers, CLIs, with pinned versions> |
 | Pre-fetch / warm caches | <dependency downloads, docker images> |
 | Network access | Limited + package managers, plus these hosts: <hosts> |
-| Environment variables | `BASH_DEFAULT_TIMEOUT_MS=<ms>`, `BASH_MAX_TIMEOUT_MS=<ms>`, <others> |
+| Environment variables | `BASH_DEFAULT_TIMEOUT_MS=<ms>`, `BASH_MAX_TIMEOUT_MS=<ms>` (at least (`ci_wait_minutes` + 5) × 60000, for `harness.py wait`), <others> |
 | Secrets | none (the harness needs none; never put tokens here) |
 
 ## Harness behaviour
@@ -54,7 +54,10 @@ Checks that **can't** run in the cloud session (OS-specific, GPU, hardware) and 
 |---|---|---|
 | Schedule | hourly | <usage vs speed> |
 | Model | <strongest coding model> | review quality is the point |
-| `max_open_prs` | 3 | |
+| `max_actions_per_run` | 6 | actions per run; lower spreads usage out |
+| `run_budget_minutes` | 45 | under the schedule interval |
+| `ci_wait_minutes` | 20 | longest a run waits for CI before ending |
+| `max_open_prs` | 3 | how far implementation runs ahead of CI and review |
 | `max_review_rounds` / `max_fix_rounds` | 3 / 3 | |
 | `merge_method` | merge | one bisectable merge per task |
 | `manual` | [] | <milestones or tasks a human does> |

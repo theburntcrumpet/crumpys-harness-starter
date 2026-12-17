@@ -62,9 +62,20 @@ if re.fullmatch(rf"repos/{repo}/pulls/\d+/(comments|reviews)", path_only):
 if path_only == f"repos/{repo}/issues":
     if method == "POST":
         n = 900 + len(state["issues"])
-        state["issues"].append({"number": n, "title": body["title"], "body": body["body"]})
+        state["issues"].append({"number": n, "title": body["title"], "body": body["body"], "state": "open",
+                                "user": {"login": state["owner"]},
+                                "labels": [{"name": lb} for lb in body.get("labels", [])]})
         out({"number": n}, 201)
-    out(page(state["issues"]))
+    want_state = q.get("state", "open")
+    want_labels = set(filter(None, q.get("labels", "").split(",")))
+    out(page([i for i in state["issues"]
+              if want_state in ("all", i.get("state", "open"))
+              and want_labels <= {lb["name"] for lb in i.get("labels", [{"name": "harness"}])}]))
+m = re.fullmatch(rf"repos/{repo}/issues/(\d+)", path_only)
+if m and method == "PATCH":
+    issue = next(i for i in state["issues"] if str(i["number"]) == m.group(1))
+    issue.update(body)
+    out(issue)
 if path_only == f"repos/{repo}/labels":
     out(page([{"name": n} for n in state["labels"]]) if method == "GET" else {})
 if re.fullmatch(rf"repos/{repo}/issues/\d+/labels(/.*)?", path_only):

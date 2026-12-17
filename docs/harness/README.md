@@ -10,17 +10,28 @@ back in the loop.
 
 ## How a run works
 Every hour (or however often you schedule it) a fresh cloud session starts with no memory, clones
-the repo, and runs the `harness-tick` skill:
+the repo, and runs the `harness-tick` skill. That session is a **dispatcher**: it loops, asking
+`harness.py tick --run <id>` for the next step and giving each heavy action to a **fresh
+subagent**, until harness.py says stop:
 
 ```
-harness.py tick ──► merges an approved+green bottom PR, retargets the next one   (cheap, automatic)
+harness.py tick ──► takes the run lock (one run at a time; expires if a run dies)
+                ──► merges an approved+green bottom PR, retargets the next one   (cheap, automatic)
                 ──► opens "your turn" issues: question, manual milestone, stuck PR, plan complete
                 ──► returns ONE heavy action:
                       implement     next task → new PR stacked on top          (implement-task)
                       review        fresh-context review → approve/changes      (review-pr)
                       address-review / fix-ci / fix-conflicts → push + restack  (address-review)
-                      idle          nothing to do (waiting on CI, you, or paused)
+                      idle          nothing to do (waiting on you, or paused) → stop
+                                    or waiting on CI → `harness.py wait` blocks, then tick again
+                ──► stop once the run budget is used:
+                      max_actions_per_run actions, or run_budget_minutes minutes
+harness.py release ─► frees the lock for the next run
 ```
+
+While CI runs on one PR, the next task is already being implemented on top of it (up to
+`max_open_prs`), so a run usually does several tasks' worth of steps: implement, review, merge,
+implement the next, and so on.
 
 State lives only in the repo and on GitHub, so you can always see it:
 
@@ -31,8 +42,10 @@ State lives only in the repo and on GitHub, so you can always see it:
 | Review verdicts | PR comments with a hidden `<!-- harness:verdict sha=... -->` marker, tied to the exact head commit |
 | What needs you | open issues labelled `harness`, and PRs labelled `harness:needs-human` |
 
-**Independence of review.** The author and the reviewer are always different runs with no shared
-memory. The reviewer sees only the diff, the task, the docs and CI, never the author's reasoning.
+**Independence of review.** The author and the reviewer are always different subagents (or, if a
+session can't start subagents, different runs) with no shared memory. The dispatcher passes each
+one only a task or PR number. The reviewer sees only the diff, the task, the docs and CI, never
+the author's reasoning.
 A new push invalidates the old verdict, because verdicts are per commit.
 
 **What blocks a merge.** All of these must hold: CI green on the head commit (before
@@ -82,6 +95,9 @@ else's comments, including fake verdict markers, are ignored.
 
 ## Costs and limits
 Cloud scheduled tasks draw on your normal Claude subscription usage, the same pool as your
-interactive Claude Code. Each tick does at most one heavy action, and idle ticks are cheap.
+interactive Claude Code. A run does up to `max_actions_per_run` heavy actions; waiting for CI
+and idle runs are cheap. A faster harness doesn't use less: it does the same work in fewer hours,
+so on a busy day your usage window is usually what limits it. Lower `max_actions_per_run` to
+spread the work out.
 When you hit your usage limit, runs are rejected until the window resets, and the harness just
 carries on afterwards.

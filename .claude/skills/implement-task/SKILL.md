@@ -79,4 +79,4 @@ Then:
 python3 scripts/harness/harness.py open-pr --task <task> --title "<title>" \
   --branch <branch> --base <base> --body-file /tmp/pr-body.md
 ```
-Stop there. **Don't review your own PR.** A later run reviews it with a fresh context.
+Stop there. **Don't review your own PR.** A later step reviews it, in a fresh context.

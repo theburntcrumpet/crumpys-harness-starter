@@ -30,6 +30,9 @@ Then check it against the plan, and fix or ask about every mismatch before gener
 Keep its comments. Set from `docs/WORKFLOW.md`:
 - `repo`, `trusted`, `max_open_prs`, `max_review_rounds`, `max_fix_rounds`, `merge_method`,
   `manual`, `branch_prefix`, `context_docs` (must include `docs/WORKFLOW.md`).
+- The run loop: `max_actions_per_run`, `run_budget_minutes` (must be under the schedule
+  interval), `ci_wait_minutes`. The cloud environment's `BASH_MAX_TIMEOUT_MS` must be at least
+  (`ci_wait_minutes` + 5) × 60000, or `harness.py wait` gets cut off.
 - `required_checks = ["ci-ok"]` (the gate job's name). This is safe from day one: the harness
   ignores required checks until a branch contains `.github/workflows/`.
 - `[checks] local`: one entry per author check, in the order they should run (fast first). A

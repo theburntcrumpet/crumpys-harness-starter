@@ -52,8 +52,9 @@ claude.ai/code/routines → New → Cloud.
 - [ ] **Model**: <model>
 - [ ] **Prompt**:
   ```
-  Use the harness-tick skill in this repository: do exactly one tick, then stop.
-  Follow its rules strictly. Push to the branch names harness.py gives you (not claude/...).
+  Use the harness-tick skill in this repository and follow it exactly: loop until harness.py
+  says stop, giving each action to a fresh subagent, then release the run lock.
+  Push to the branch names harness.py gives you (not claude/...).
   ```
 
 ## 6. Dry run, then go

@@ -33,6 +33,15 @@ branch_prefix = ""
 # owner/name; empty = work it out from the git remote.
 repo = ""
 
+# One routine run loops: tick, hand the action to a fresh subagent, tick again... until one of
+# these runs out. Keep run_budget_minutes under the schedule interval (the run lock expires
+# after run_budget_minutes + 30, so a crashed run can't block the harness for long).
+max_actions_per_run = 6
+run_budget_minutes = 45
+# How long one wait for CI may take, and how often it checks.
+ci_wait_minutes = 20
+wait_poll_seconds = 60
+
 # Docs Claude reads before implementing or reviewing.
 context_docs = ["docs/SUMMARY.md", "docs/FEATURES.md", "docs/TECHSTACK.md"]
 

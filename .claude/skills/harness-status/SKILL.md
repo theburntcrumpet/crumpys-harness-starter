@@ -14,7 +14,7 @@ description: Explain what the autonomous plan harness is doing on this repo - pr
      you), as links
    - **anything waiting on them**: open `harness` issues (questions, needs-human, manual
      milestones, plan complete) and PRs labelled `harness:needs-human` or `harness:hold`
-   - what the next tick will do (the `Next:` line)
+   - what the next step will do (the `Next:` line)
 3. If it looks stuck, say why in plain words and give the one action that unsticks it, e.g.
    "Answer Q3 in the plan", "Remove harness:needs-human from #57 after reading the CI failure",
    "Set paused = false", or "The stack forked: close #61".

@@ -57,4 +57,4 @@ Read the task in the plan, `CLAUDE.md`, and the PR's comments
    - address-review: `python3 scripts/harness/harness.py mark <pr> addressed --body-file /tmp/reply.md`
    - fix-ci: `python3 scripts/harness/harness.py mark <pr> fixci --body-file /tmp/reply.md`
    - fix-conflicts: `python3 scripts/harness/harness.py mark <pr> addressed --body-file /tmp/reply.md`
-5. Stop. The new head gets a fresh review in a later run.
+5. Stop. The new head gets a fresh review in a later step, by a reviewer with no shared context.

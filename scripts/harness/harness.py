@@ -379,7 +379,11 @@ def decide(cfg: dict, plan: Plan, stack: list[PR] | None, stack_error: str | Non
 
     # 3. New work, stacked on top.
     if len(stack) < int(cfg["max_open_prs"]):
-        in_flight = {p.task for p in stack}
+        in_flight = {p.task for p in stack if p.task}
+        # A PR may split its task (M5.1 -> M5.1a + M5.1b) in its own copy of the plan, while we read
+        # the base branch's plan, which still has M5.1. Treat the parent as in flight too, or we'd
+        # implement it again on top of the PR that is already doing it.
+        in_flight |= {t[:-1] for t in in_flight if t[-1].isalpha()}
         remaining = [t for t in plan.tasks if not t.done and t.id not in in_flight]
         if not remaining:
             if not stack:

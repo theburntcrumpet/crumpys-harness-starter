@@ -170,6 +170,10 @@ class DecideTests(unittest.TestCase):
         a = self.d([pr(1, "M2.1", "main", head="m2/01-x")])
         self.assertEqual((a["action"], a["task"], a["base"]), ("implement", "M2.2", "m2/01-x"))
 
+    def test_split_task_counts_parent_in_flight(self):
+        a = self.d([pr(1, "M2.1a", "main", head="m2/01-x")])
+        self.assertEqual((a["action"], a["task"], a["base"]), ("implement", "M2.2", "m2/01-x"))
+
     def test_review_before_new_work(self):
         a = self.d([pr(1, "M2.1", "main", ci="success")])
         self.assertEqual((a["action"], a["pr"]), ("review", 1))
